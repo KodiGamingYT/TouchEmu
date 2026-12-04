@@ -2,6 +2,8 @@
 
 Run Android 2.x to Android 6 on your Phone!
 
+[![Build TouchEmu APK](https://github.com/KodiGamingYT/TouchEmu/actions/workflows/build-apk.yml/badge.svg)](https://github.com/KodiGamingYT/TouchEmu/actions/workflows/build-apk.yml)
+
 TouchEmu is a lightweight legacy Android virtualization and runtime environment built with **Kotlin** and **Jetpack Compose (Material 3)**, designed to run classic OEM skins (such as TouchWiz UX on Android 2.3.6 Gingerbread) and legacy ARMv7 environments directly on modern Android devices.
 
 ---
