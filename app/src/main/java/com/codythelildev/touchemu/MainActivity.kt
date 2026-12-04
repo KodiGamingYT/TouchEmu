@@ -79,8 +79,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -91,12 +92,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.codythelildev.touchemu.ui.theme.TouchEmuTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 data class RomCatalogItem(
     val id: String,
@@ -116,7 +119,17 @@ data class InstalledRom(
     val arch: String,
     val storageGb: String,
     val romSettings: RomSettings
-)
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        put("uiSkin", uiSkin)
+        put("androidVersion", androidVersion)
+        put("arch", arch)
+        put("storageGb", storageGb)
+        put("romSettings", romSettings.toJson())
+    }
+}
 
 private enum class AppRoute {
     LIBRARY,
@@ -137,7 +150,19 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TouchEmuRoot() {
-    var appSettings by remember { mutableStateOf(AppSettings()) }
+    val context = LocalContext.current
+    val repository = remember(context) {
+        TouchEmuPreferencesRepository(context.touchEmuDataStore)
+    }
+    val scope = rememberCoroutineScope()
+    val persistentState by repository.stateFlow.collectAsState(
+        initial = TouchEmuPersistentState()
+    )
+
+    val appSettings = persistentState.appSettings
+    val installedRoms = persistentState.installedRoms
+    val romSettingsById = persistentState.romSettingsById
+
     val isDark = when (appSettings.themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.DARK -> true
@@ -224,7 +249,13 @@ fun TouchEmuRoot() {
         )
     }
 
-    val installedRoms = remember { mutableStateListOf<InstalledRom>() }
+    val hydratedRoms = remember(installedRoms, romSettingsById) {
+        installedRoms.map { rom ->
+            val saved = romSettingsById[rom.id]
+            if (saved != null) rom.copy(romSettings = saved) else rom
+        }
+    }
+
     var expandedRomId by remember { mutableStateOf<String?>(null) }
     var editingRomId by remember { mutableStateOf<String?>(null) }
     var activeBootRom by remember { mutableStateOf<InstalledRom?>(null) }
@@ -253,11 +284,17 @@ fun TouchEmuRoot() {
                 AppRoute.SETTINGS -> {
                     SettingsScreen(
                         appSettings = appSettings,
-                        downloadedCount = installedRoms.size,
-                        onUpdateSettings = { appSettings = it },
+                        downloadedCount = hydratedRoms.size,
+                        onUpdateSettings = { updated ->
+                            scope.launch {
+                                repository.saveAppSettings(updated)
+                            }
+                        },
                         onClearAllRoms = {
-                            installedRoms.clear()
-                            expandedRomId = null
+                            scope.launch {
+                                repository.clearAllRoms()
+                                expandedRomId = null
+                            }
                         },
                         onBack = { route = AppRoute.LIBRARY }
                     )
@@ -280,7 +317,7 @@ fun TouchEmuRoot() {
 
                 AppRoute.LIBRARY -> {
                     RomLibraryScreen(
-                        installedRoms = installedRoms,
+                        installedRoms = hydratedRoms,
                         expandedRomId = expandedRomId,
                         springEnabled = appSettings.springAnimations,
                         onToggleExpand = { id ->
@@ -298,7 +335,7 @@ fun TouchEmuRoot() {
             }
         }
 
-        val targetEditingRom = installedRoms.find { it.id == editingRomId }
+        val targetEditingRom = hydratedRoms.find { it.id == editingRomId }
         if (targetEditingRom != null) {
             RomSettingsBottomSheet(
                 romName = targetEditingRom.name,
@@ -306,9 +343,16 @@ fun TouchEmuRoot() {
                 currentSettings = targetEditingRom.romSettings,
                 onDismiss = { editingRomId = null },
                 onSaveSettings = { updated ->
-                    val idx = installedRoms.indexOfFirst { it.id == targetEditingRom.id }
-                    if (idx >= 0) {
-                        installedRoms[idx] = installedRoms[idx].copy(romSettings = updated)
+                    val updatedList = hydratedRoms.map { rom ->
+                        if (rom.id == targetEditingRom.id) rom.copy(romSettings = updated) else rom
+                    }
+                    scope.launch {
+                        repository.saveRomSettings(
+                            romId = targetEditingRom.id,
+                            romSettings = updated,
+                            currentMap = romSettingsById
+                        )
+                        repository.saveInstalledRoms(updatedList)
                     }
                     editingRomId = null
                 }
@@ -318,10 +362,10 @@ fun TouchEmuRoot() {
         if (showDownloadSheet) {
             DownloadRomBottomSheet(
                 catalog = catalogRoms,
-                installedIds = installedRoms.map { it.id }.toSet(),
+                installedIds = hydratedRoms.map { it.id }.toSet(),
                 onDismiss = { showDownloadSheet = false },
                 onRomDownloaded = { item ->
-                    val existingIndex = installedRoms.indexOfFirst { it.id == item.id }
+                    val effectiveSettings = romSettingsById[item.id] ?: item.defaultSettings
                     val newInstalled = InstalledRom(
                         id = item.id,
                         name = item.name,
@@ -329,13 +373,19 @@ fun TouchEmuRoot() {
                         androidVersion = item.androidVersion,
                         arch = item.arch,
                         storageGb = item.packageSize,
-                        romSettings = item.defaultSettings
+                        romSettings = effectiveSettings
                     )
-                    if (existingIndex >= 0) {
-                        installedRoms[existingIndex] = newInstalled
-                    } else {
-                        installedRoms.add(0, newInstalled)
+                    val updatedList = buildList {
+                        add(newInstalled)
+                        addAll(hydratedRoms.filterNot { it.id == item.id })
                     }
+                    val updatedSettingsMap = romSettingsById + (item.id to effectiveSettings)
+
+                    scope.launch {
+                        repository.saveRomSettingsMap(updatedSettingsMap)
+                        repository.saveInstalledRoms(updatedList)
+                    }
+
                     expandedRomId = newInstalled.id
                     showDownloadSheet = false
 
@@ -528,7 +578,7 @@ fun LibraryHeaderBanner(count: Int) {
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
                 Text(
-                    text = "$count ROM ready to boot • Per-ROM settings enabled",
+                    text = "$count ROM saved in DataStore • Per-ROM settings active",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                 )
@@ -725,7 +775,7 @@ fun DownloadRomBottomSheet(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Select a ROM package to download into your library.",
+                text = "Select a ROM package to download and save to DataStore.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -763,7 +813,7 @@ fun DownloadRomBottomSheet(
                             if (isInstalled) {
                                 AssistChip(
                                     onClick = { onRomDownloaded(item) },
-                                    label = { Text("Ready") },
+                                    label = { Text("Saved") },
                                     leadingIcon = {
                                         Icon(
                                             Icons.Rounded.CheckCircle,
