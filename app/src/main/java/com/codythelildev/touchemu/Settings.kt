@@ -1,5 +1,6 @@
 package com.codythelildev.touchemu
 
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,7 +20,6 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -46,7 +46,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.roundToInt
+
+val Context.touchEmuDataStore: DataStore<Preferences> by preferencesDataStore(name = "touchemu_prefs")
 
 enum class ThemeMode {
     SYSTEM,
@@ -67,7 +79,154 @@ data class RomSettings(
     val resolution: String = "480x800 (WVGA)",
     val touchWizGlow: Boolean = true,
     val enableAudioBridge: Boolean = true
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("ramMb", ramMb)
+        put("dpi", dpi)
+        put("resolution", resolution)
+        put("touchWizGlow", touchWizGlow)
+        put("enableAudioBridge", enableAudioBridge)
+    }
+
+    companion object {
+        fun fromJson(json: JSONObject?): RomSettings {
+            if (json == null) return RomSettings()
+            return RomSettings(
+                ramMb = json.optInt("ramMb", 1024),
+                dpi = json.optInt("dpi", 240),
+                resolution = json.optString("resolution", "480x800 (WVGA)"),
+                touchWizGlow = json.optBoolean("touchWizGlow", true),
+                enableAudioBridge = json.optBoolean("enableAudioBridge", true)
+            )
+        }
+    }
+}
+
+data class TouchEmuPersistentState(
+    val appSettings: AppSettings = AppSettings(),
+    val installedRoms: List<InstalledRom> = emptyList(),
+    val romSettingsById: Map<String, RomSettings> = emptyMap()
 )
+
+class TouchEmuPreferencesRepository(private val dataStore: DataStore<Preferences>) {
+    private object Keys {
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val SPRING_ANIMATIONS = booleanPreferencesKey("spring_animations")
+        val AUTO_BOOT_AFTER_DOWNLOAD = booleanPreferencesKey("auto_boot_after_download")
+        val INSTALLED_ROMS_JSON = stringPreferencesKey("installed_roms_json")
+        val ROM_SETTINGS_MAP_JSON = stringPreferencesKey("rom_settings_map_json")
+    }
+
+    val stateFlow: Flow<TouchEmuPersistentState> = dataStore.data.map { prefs ->
+        val mode = runCatching {
+            ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name)
+        }.getOrDefault(ThemeMode.SYSTEM)
+
+        val appSettings = AppSettings(
+            themeMode = mode,
+            dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
+            springAnimations = prefs[Keys.SPRING_ANIMATIONS] ?: true,
+            autoBootAfterDownload = prefs[Keys.AUTO_BOOT_AFTER_DOWNLOAD] ?: false
+        )
+
+        val settingsMap = parseRomSettingsMap(prefs[Keys.ROM_SETTINGS_MAP_JSON])
+        val installedRoms = parseInstalledRoms(prefs[Keys.INSTALLED_ROMS_JSON], settingsMap)
+
+        TouchEmuPersistentState(
+            appSettings = appSettings,
+            installedRoms = installedRoms,
+            romSettingsById = settingsMap
+        )
+    }
+
+    suspend fun saveAppSettings(settings: AppSettings) {
+        dataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = settings.themeMode.name
+            prefs[Keys.DYNAMIC_COLOR] = settings.dynamicColor
+            prefs[Keys.SPRING_ANIMATIONS] = settings.springAnimations
+            prefs[Keys.AUTO_BOOT_AFTER_DOWNLOAD] = settings.autoBootAfterDownload
+        }
+    }
+
+    suspend fun saveInstalledRoms(roms: List<InstalledRom>) {
+        val array = JSONArray()
+        roms.forEach { rom ->
+            array.put(rom.toJson())
+        }
+        dataStore.edit { prefs ->
+            prefs[Keys.INSTALLED_ROMS_JSON] = array.toString()
+        }
+    }
+
+    suspend fun saveRomSettings(romId: String, romSettings: RomSettings, currentMap: Map<String, RomSettings>) {
+        val updatedMap = currentMap.toMutableMap().apply {
+            put(romId, romSettings)
+        }
+        saveRomSettingsMap(updatedMap)
+    }
+
+    suspend fun saveRomSettingsMap(map: Map<String, RomSettings>) {
+        val root = JSONObject()
+        map.forEach { (id, settings) ->
+            root.put(id, settings.toJson())
+        }
+        dataStore.edit { prefs ->
+            prefs[Keys.ROM_SETTINGS_MAP_JSON] = root.toString()
+        }
+    }
+
+    suspend fun clearAllRoms() {
+        dataStore.edit { prefs ->
+            prefs[Keys.INSTALLED_ROMS_JSON] = JSONArray().toString()
+            prefs[Keys.ROM_SETTINGS_MAP_JSON] = JSONObject().toString()
+        }
+    }
+
+    private fun parseRomSettingsMap(raw: String?): Map<String, RomSettings> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val result = mutableMapOf<String, RomSettings>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val id = keys.next()
+                result[id] = RomSettings.fromJson(obj.optJSONObject(id))
+            }
+            result.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun parseInstalledRoms(
+        raw: String?,
+        settingsMap: Map<String, RomSettings>
+    ): List<InstalledRom> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            val list = mutableListOf<InstalledRom>()
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val id = item.optString("id")
+                if (id.isBlank()) continue
+                val fallbackSettings = RomSettings.fromJson(item.optJSONObject("romSettings"))
+                val resolvedSettings = settingsMap[id] ?: fallbackSettings
+                list.add(
+                    InstalledRom(
+                        id = id,
+                        name = item.optString("name", "Unknown ROM"),
+                        uiSkin = item.optString("uiSkin", "TouchWiz UX 4.0"),
+                        androidVersion = item.optString("androidVersion", "Android 2.3.6 Gingerbread"),
+                        arch = item.optString("arch", "armeabi-v7a"),
+                        storageGb = item.optString("storageGb", "420 MB"),
+                        romSettings = resolvedSettings
+                    )
+                )
+            }
+            list
+        }.getOrDefault(emptyList())
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,7 +250,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "TouchEmu • codythelildev",
+                            text = "TouchEmu • DataStore Persistence Active",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -293,7 +452,7 @@ fun SettingsScreen(
                         }
 
                         Text(
-                            text = "Remove all downloaded ROM profiles to test the empty library state.",
+                            text = "Remove all downloaded ROMs and saved per-ROM settings from DataStore.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
