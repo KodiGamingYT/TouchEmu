@@ -26,11 +26,10 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,10 +45,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeveloperBoard
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -66,23 +66,24 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,116 +95,271 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.codythelildev.touchemu.ui.theme.TouchEmuTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-data class FirmwareProfile(
+data class RomCatalogItem(
     val id: String,
     val name: String,
     val uiSkin: String,
     val androidVersion: String,
     val arch: String,
-    val ramMb: Int,
-    val storageGb: String
+    val packageSize: String,
+    val defaultSettings: RomSettings
 )
+
+data class InstalledRom(
+    val id: String,
+    val name: String,
+    val uiSkin: String,
+    val androidVersion: String,
+    val arch: String,
+    val storageGb: String,
+    val romSettings: RomSettings
+)
+
+private enum class AppRoute {
+    LIBRARY,
+    SETTINGS,
+    VIEWPORT
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            TouchEmuTheme {
-                TouchEmuApp()
-            }
+            TouchEmuRoot()
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TouchEmuApp() {
-    val profiles = remember {
-        mutableStateListOf(
-            FirmwareProfile(
-                id = "1",
+fun TouchEmuRoot() {
+    var appSettings by remember { mutableStateOf(AppSettings()) }
+    val isDark = when (appSettings.themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+    }
+
+    val catalogRoms = remember {
+        listOf(
+            RomCatalogItem(
+                id = "i9100_gb_236",
                 name = "Galaxy S2 GT-I9100",
                 uiSkin = "TouchWiz UX 4.0",
                 androidVersion = "Android 2.3.6 Gingerbread",
                 arch = "armeabi-v7a",
-                ramMb = 1024,
-                storageGb = "1.97 GB"
+                packageSize = "420 MB",
+                defaultSettings = RomSettings(
+                    ramMb = 1024,
+                    dpi = 240,
+                    resolution = "480x800 (WVGA)",
+                    touchWizGlow = true,
+                    enableAudioBridge = true
+                )
             ),
-            FirmwareProfile(
-                id = "2",
-                name = "Galaxy S2 GT-I9100 (XWKI8)",
-                uiSkin = "TouchWiz UX 4.0",
-                androidVersion = "Android 2.3.6",
-                arch = "armeabi-v7a",
-                ramMb = 768,
-                storageGb = "1.97 GB"
-            ),
-            FirmwareProfile(
-                id = "3",
-                name = "Galaxy S2 GT-I9100 (Kies GB)",
+            RomCatalogItem(
+                id = "i9100_xwki8_236",
+                name = "GT-I9100 Stock XWKI8",
                 uiSkin = "TouchWiz UX 4.0",
                 androidVersion = "Android 2.3.6 Gingerbread",
                 arch = "armeabi-v7a",
-                ramMb = 1024,
-                storageGb = "2.00 GB"
+                packageSize = "395 MB",
+                defaultSettings = RomSettings(
+                    ramMb = 768,
+                    dpi = 240,
+                    resolution = "480x800 (WVGA)",
+                    touchWizGlow = true,
+                    enableAudioBridge = true
+                )
+            ),
+            RomCatalogItem(
+                id = "nexus_s_236",
+                name = "Nexus S Crespo",
+                uiSkin = "AOSP Gingerbread",
+                androidVersion = "Android 2.3.6 Gingerbread",
+                arch = "armeabi-v7a",
+                packageSize = "310 MB",
+                defaultSettings = RomSettings(
+                    ramMb = 512,
+                    dpi = 240,
+                    resolution = "480x800 (WVGA)",
+                    touchWizGlow = false,
+                    enableAudioBridge = true
+                )
+            ),
+            RomCatalogItem(
+                id = "i9300_jb_43",
+                name = "Galaxy S3 GT-I9300",
+                uiSkin = "TouchWiz Nature UX",
+                androidVersion = "Android 4.3 Jelly Bean",
+                arch = "armeabi-v7a",
+                packageSize = "780 MB",
+                defaultSettings = RomSettings(
+                    ramMb = 1536,
+                    dpi = 320,
+                    resolution = "720x1280 (HD)",
+                    touchWizGlow = true,
+                    enableAudioBridge = true
+                )
+            ),
+            RomCatalogItem(
+                id = "mako_mm_601",
+                name = "Nexus 4 Mako",
+                uiSkin = "AOSP Marshmallow",
+                androidVersion = "Android 6.0.1 Marshmallow",
+                arch = "armeabi-v7a",
+                packageSize = "940 MB",
+                defaultSettings = RomSettings(
+                    ramMb = 2048,
+                    dpi = 320,
+                    resolution = "720x1280 (HD)",
+                    touchWizGlow = false,
+                    enableAudioBridge = true
+                )
             )
         )
     }
 
-    var expandedCardId by remember { mutableStateOf<String?>("1") }
-    var activeVm by remember { mutableStateOf<FirmwareProfile?>(null) }
-    var showImportSheet by remember { mutableStateOf(false) }
+    val installedRoms = remember { mutableStateListOf<InstalledRom>() }
+    var expandedRomId by remember { mutableStateOf<String?>(null) }
+    var editingRomId by remember { mutableStateOf<String?>(null) }
+    var activeBootRom by remember { mutableStateOf<InstalledRom?>(null) }
+    var route by remember { mutableStateOf(AppRoute.LIBRARY) }
+    var showDownloadSheet by remember { mutableStateOf(false) }
 
-    AnimatedContent(
-        targetState = activeVm,
-        transitionSpec = {
-            (fadeIn(tween(300)) + scaleIn(
-                initialScale = 0.94f,
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-            )).togetherWith(fadeOut(tween(220)) + scaleOut(targetScale = 0.96f))
-        },
-        label = "screen_transition"
-    ) { runningProfile ->
-        if (runningProfile != null) {
-            EmulatorViewportScreen(
-                profile = runningProfile,
-                onShutdown = { activeVm = null }
-            )
-        } else {
-            DashboardScreen(
-                profiles = profiles,
-                expandedCardId = expandedCardId,
-                onToggleExpand = { id ->
-                    expandedCardId = if (expandedCardId == id) null else id
-                },
-                onBootProfile = { profile -> activeVm = profile },
-                onOpenImport = { showImportSheet = true }
+    TouchEmuTheme(
+        darkTheme = isDark,
+        dynamicColor = appSettings.dynamicColor
+    ) {
+        AnimatedContent(
+            targetState = route,
+            transitionSpec = {
+                if (appSettings.springAnimations) {
+                    (fadeIn(tween(260)) + scaleIn(
+                        initialScale = 0.95f,
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                    )).togetherWith(fadeOut(tween(180)) + scaleOut(targetScale = 0.97f))
+                } else {
+                    fadeIn(tween(160)).togetherWith(fadeOut(tween(140)))
+                }
+            },
+            label = "app_route_transition"
+        ) { currentRoute ->
+            when (currentRoute) {
+                AppRoute.SETTINGS -> {
+                    SettingsScreen(
+                        appSettings = appSettings,
+                        downloadedCount = installedRoms.size,
+                        onUpdateSettings = { appSettings = it },
+                        onClearAllRoms = {
+                            installedRoms.clear()
+                            expandedRomId = null
+                        },
+                        onBack = { route = AppRoute.LIBRARY }
+                    )
+                }
+
+                AppRoute.VIEWPORT -> {
+                    val running = activeBootRom
+                    if (running != null) {
+                        RomBootViewportScreen(
+                            rom = running,
+                            onShutdown = {
+                                activeBootRom = null
+                                route = AppRoute.LIBRARY
+                            }
+                        )
+                    } else {
+                        route = AppRoute.LIBRARY
+                    }
+                }
+
+                AppRoute.LIBRARY -> {
+                    RomLibraryScreen(
+                        installedRoms = installedRoms,
+                        expandedRomId = expandedRomId,
+                        springEnabled = appSettings.springAnimations,
+                        onToggleExpand = { id ->
+                            expandedRomId = if (expandedRomId == id) null else id
+                        },
+                        onOpenRomSettings = { id -> editingRomId = id },
+                        onBootRom = { rom ->
+                            activeBootRom = rom
+                            route = AppRoute.VIEWPORT
+                        },
+                        onOpenDownloadSheet = { showDownloadSheet = true },
+                        onOpenSettings = { route = AppRoute.SETTINGS }
+                    )
+                }
+            }
+        }
+
+        val targetEditingRom = installedRoms.find { it.id == editingRomId }
+        if (targetEditingRom != null) {
+            RomSettingsBottomSheet(
+                romName = targetEditingRom.name,
+                androidVersion = targetEditingRom.androidVersion,
+                currentSettings = targetEditingRom.romSettings,
+                onDismiss = { editingRomId = null },
+                onSaveSettings = { updated ->
+                    val idx = installedRoms.indexOfFirst { it.id == targetEditingRom.id }
+                    if (idx >= 0) {
+                        installedRoms[idx] = installedRoms[idx].copy(romSettings = updated)
+                    }
+                    editingRomId = null
+                }
             )
         }
-    }
 
-    if (showImportSheet) {
-        ImportFirmwareBottomSheet(
-            onDismiss = { showImportSheet = false },
-            onAddProfile = { newProfile ->
-                profiles.add(0, newProfile)
-                expandedCardId = newProfile.id
-                showImportSheet = false
-            }
-        )
+        if (showDownloadSheet) {
+            DownloadRomBottomSheet(
+                catalog = catalogRoms,
+                installedIds = installedRoms.map { it.id }.toSet(),
+                onDismiss = { showDownloadSheet = false },
+                onRomDownloaded = { item ->
+                    val existingIndex = installedRoms.indexOfFirst { it.id == item.id }
+                    val newInstalled = InstalledRom(
+                        id = item.id,
+                        name = item.name,
+                        uiSkin = item.uiSkin,
+                        androidVersion = item.androidVersion,
+                        arch = item.arch,
+                        storageGb = item.packageSize,
+                        romSettings = item.defaultSettings
+                    )
+                    if (existingIndex >= 0) {
+                        installedRoms[existingIndex] = newInstalled
+                    } else {
+                        installedRoms.add(0, newInstalled)
+                    }
+                    expandedRomId = newInstalled.id
+                    showDownloadSheet = false
+
+                    if (appSettings.autoBootAfterDownload) {
+                        activeBootRom = newInstalled
+                        route = AppRoute.VIEWPORT
+                    }
+                }
+            )
+        }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DashboardScreen(
-    profiles: List<FirmwareProfile>,
-    expandedCardId: String?,
+fun RomLibraryScreen(
+    installedRoms: List<InstalledRom>,
+    expandedRomId: String?,
+    springEnabled: Boolean,
     onToggleExpand: (String) -> Unit,
-    onBootProfile: (FirmwareProfile) -> Unit,
-    onOpenImport: () -> Unit
+    onOpenRomSettings: (String) -> Unit,
+    onBootRom: (InstalledRom) -> Unit,
+    onOpenDownloadSheet: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -218,7 +374,7 @@ fun DashboardScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "codythelildev • GT-I9100 TouchWiz 2.3.6",
+                            text = "ROM Library • Android 2.x to 6",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -226,10 +382,10 @@ fun DashboardScreen(
                 },
                 actions = {
                     FilledTonalIconButton(
-                        onClick = {},
+                        onClick = onOpenSettings,
                         modifier = Modifier.padding(end = 8.dp)
                     ) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "Engine Settings")
+                        Icon(Icons.Rounded.Settings, contentDescription = "Settings")
                     }
                 },
                 scrollBehavior = scrollBehavior
@@ -237,42 +393,110 @@ fun DashboardScreen(
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = onOpenImport,
-                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = { Text("Import ROM") },
+                onClick = onOpenDownloadSheet,
+                icon = { Icon(Icons.Rounded.Add, contentDescription = "Download ROM") },
+                text = { Text("Download ROM") },
                 shape = RoundedCornerShape(20.dp)
             )
         }
     ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            item {
-                EngineStatusBanner(totalProfiles = profiles.size)
-            }
+        if (installedRoms.isEmpty()) {
+            EmptyRomLibraryState(
+                onClickPlus = onOpenDownloadSheet,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                item {
+                    LibraryHeaderBanner(count = installedRoms.size)
+                }
 
-            items(profiles, key = { it.id }) { profile ->
-                FirmwareCard(
-                    profile = profile,
-                    isExpanded = expandedCardId == profile.id,
-                    onClick = { onToggleExpand(profile.id) },
-                    onBoot = { onBootProfile(profile) }
-                )
-            }
+                items(installedRoms, key = { it.id }) { rom ->
+                    InstalledRomCard(
+                        rom = rom,
+                        isExpanded = expandedRomId == rom.id,
+                        springEnabled = springEnabled,
+                        onClick = { onToggleExpand(rom.id) },
+                        onOpenRomSettings = { onOpenRomSettings(rom.id) },
+                        onBoot = { onBootRom(rom) }
+                    )
+                }
 
-            item {
-                Spacer(modifier = Modifier.height(72.dp))
+                item {
+                    Spacer(modifier = Modifier.height(76.dp))
+                }
             }
         }
     }
 }
 
 @Composable
-fun EngineStatusBanner(totalProfiles: Int) {
+fun EmptyRomLibraryState(
+    onClickPlus: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            modifier = Modifier
+                .size(84.dp)
+                .clip(CircleShape)
+                .clickable { onClickPlus() }
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Click plus to download a new ROM",
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(38.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Text(
+            text = "No ROMs in Library",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = "Click + to download a new ROM (such as GT-I9100 TouchWiz Android 2.3.6) and boot it.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Button(
+            onClick = onClickPlus,
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Icon(Icons.Rounded.Download, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Browse ROM Library")
+        }
+    }
+}
+
+@Composable
+fun LibraryHeaderBanner(count: Int) {
     Surface(
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
@@ -280,47 +504,46 @@ fun EngineStatusBanner(totalProfiles: Int) {
     ) {
         Row(
             modifier = Modifier.padding(18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeveloperBoard,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary
-                    )
-                }
-                Spacer(modifier = Modifier.width(14.dp))
-                Column {
-                    Text(
-                        text = "TouchEmu Runtime Ready",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    Text(
-                        text = "$totalProfiles GT-I9100 images indexed",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                    )
-                }
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.primary),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeveloperBoard,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary
+                )
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column {
+                Text(
+                    text = "TouchEmu ROM Library",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Text(
+                    text = "$count ROM ready to boot • Per-ROM settings enabled",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                )
             }
         }
     }
 }
 
 @Composable
-fun FirmwareCard(
-    profile: FirmwareProfile,
+fun InstalledRomCard(
+    rom: InstalledRom,
     isExpanded: Boolean,
+    springEnabled: Boolean,
     onClick: () -> Unit,
+    onOpenRomSettings: () -> Unit,
     onBoot: () -> Unit
 ) {
     val containerColor by animateColorAsState(
@@ -329,17 +552,21 @@ fun FirmwareCard(
         } else {
             MaterialTheme.colorScheme.surfaceContainer
         },
-        animationSpec = tween(250),
-        label = "card_color"
+        animationSpec = tween(220),
+        label = "rom_card_color"
     )
 
     val arrowRotation by animateFloatAsState(
         targetValue = if (isExpanded) 180f else 0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
-        label = "arrow_rotation"
+        animationSpec = if (springEnabled) {
+            spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessLow
+            )
+        } else {
+            tween(180)
+        },
+        label = "rom_card_arrow"
     )
 
     Card(
@@ -349,11 +576,17 @@ fun FirmwareCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(28.dp))
             .clickable { onClick() }
-            .animateContentSize(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
+            .then(
+                if (springEnabled) {
+                    Modifier.animateContentSize(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    )
+                } else {
+                    Modifier.animateContentSize(animationSpec = tween(180))
+                }
             )
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
@@ -379,12 +612,12 @@ fun FirmwareCard(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = profile.name,
+                        text = rom.name,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${profile.uiSkin} • ${profile.androidVersion}",
+                        text = "${rom.uiSkin} • ${rom.androidVersion}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -400,8 +633,8 @@ fun FirmwareCard(
 
             AnimatedVisibility(
                 visible = isExpanded,
-                enter = fadeIn(tween(200)) + expandVertically(),
-                exit = fadeOut(tween(150)) + shrinkVertically()
+                enter = fadeIn(tween(180)) + expandVertically(),
+                exit = fadeOut(tween(140)) + shrinkVertically()
             ) {
                 Column(modifier = Modifier.padding(top = 16.dp)) {
                     Row(
@@ -410,7 +643,7 @@ fun FirmwareCard(
                     ) {
                         AssistChip(
                             onClick = {},
-                            label = { Text("${profile.ramMb} MB RAM") },
+                            label = { Text("${rom.romSettings.ramMb} MB") },
                             leadingIcon = {
                                 Icon(
                                     Icons.Rounded.Memory,
@@ -421,11 +654,11 @@ fun FirmwareCard(
                         )
                         AssistChip(
                             onClick = {},
-                            label = { Text(profile.arch) }
+                            label = { Text("${rom.romSettings.dpi} DPI") }
                         )
                         AssistChip(
                             onClick = {},
-                            label = { Text(profile.storageGb) }
+                            label = { Text(rom.arch) }
                         )
                     }
 
@@ -443,15 +676,17 @@ fun FirmwareCard(
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Boot System", fontWeight = FontWeight.SemiBold)
+                            Text("Boot ROM", fontWeight = FontWeight.SemiBold)
                         }
 
                         FilledTonalButton(
-                            onClick = {},
+                            onClick = onOpenRomSettings,
                             shape = RoundedCornerShape(16.dp),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                         ) {
-                            Icon(Icons.Rounded.Settings, contentDescription = "VM Settings")
+                            Icon(Icons.Rounded.Settings, contentDescription = "ROM Settings")
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("ROM Settings")
                         }
                     }
                 }
@@ -460,9 +695,133 @@ fun FirmwareCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EmulatorViewportScreen(
-    profile: FirmwareProfile,
+fun DownloadRomBottomSheet(
+    catalog: List<RomCatalogItem>,
+    installedIds: Set<String>,
+    onDismiss: () -> Unit,
+    onRomDownloaded: (RomCatalogItem) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val coroutineScope = rememberCoroutineScope()
+    var downloadingId by remember { mutableStateOf<String?>(null) }
+    var progress by remember { mutableFloatStateOf(0f) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "ROM Library (Android 2.x – 6)",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Select a ROM package to download into your library.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            catalog.forEach { item ->
+                val isInstalled = item.id in installedIds
+                val isDownloading = downloadingId == item.id
+
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${item.uiSkin} • ${item.androidVersion} (${item.packageSize})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(10.dp))
+
+                            if (isInstalled) {
+                                AssistChip(
+                                    onClick = { onRomDownloaded(item) },
+                                    label = { Text("Ready") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                )
+                            } else {
+                                Button(
+                                    enabled = downloadingId == null,
+                                    onClick = {
+                                        downloadingId = item.id
+                                        progress = 0f
+                                        coroutineScope.launch {
+                                            for (step in 1..10) {
+                                                delay(140)
+                                                progress = step / 10f
+                                            }
+                                            downloadingId = null
+                                            onRomDownloaded(item)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (isDownloading) "Downloading..." else "Download")
+                                }
+                            }
+                        }
+
+                        if (isDownloading) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+    }
+}
+
+@Composable
+fun RomBootViewportScreen(
+    rom: InstalledRom,
     onShutdown: () -> Unit
 ) {
     val pulseTransition = rememberInfiniteTransition(label = "boot_pulse")
@@ -476,7 +835,21 @@ fun EmulatorViewportScreen(
         label = "pulse_alpha"
     )
 
+    var bootStage by remember(rom.id) { mutableStateOf("Initializing virtual machine...") }
+    var isBooted by remember(rom.id) { mutableStateOf(false) }
     var showOverlayControls by remember { mutableStateOf(true) }
+
+    LaunchedEffect(rom.id) {
+        isBooted = false
+        bootStage = "Allocating ${rom.romSettings.ramMb} MB RAM for ${rom.name}..."
+        delay(550)
+        bootStage = "Configuring framebuffer (${rom.romSettings.resolution}, ${rom.romSettings.dpi} DPI)..."
+        delay(650)
+        bootStage = "Mounting ${rom.uiSkin} (${rom.androidVersion})..."
+        delay(650)
+        isBooted = true
+        bootStage = "${rom.name} (${rom.uiSkin}) booted successfully"
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface
@@ -508,12 +881,16 @@ fun EmulatorViewportScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = profile.name,
+                                text = rom.name,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "TouchEmu Surface Active",
+                                text = if (isBooted) {
+                                    "Booted • ${rom.romSettings.ramMb} MB • ${rom.romSettings.dpi} DPI"
+                                } else {
+                                    "Booting ROM..."
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -527,7 +904,7 @@ fun EmulatorViewportScreen(
                         IconButton(onClick = onShutdown) {
                             Icon(
                                 Icons.Rounded.Close,
-                                contentDescription = "Stop VM",
+                                contentDescription = "Stop ROM",
                                 tint = MaterialTheme.colorScheme.error
                             )
                         }
@@ -556,16 +933,19 @@ fun EmulatorViewportScreen(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(20.dp)
+                    ) {
                         Text(
-                            text = "[ TouchEmu Framebuffer ]",
+                            text = if (isBooted) "[ ${rom.uiSkin} Active ]" else "[ Booting ROM ]",
                             fontFamily = FontFamily.Monospace,
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Booting ${profile.uiSkin} (${profile.androidVersion})...",
+                            text = bootStage,
                             fontFamily = FontFamily.Monospace,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -609,102 +989,6 @@ fun EmulatorViewportScreen(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-fun ImportFirmwareBottomSheet(
-    onDismiss: () -> Unit,
-    onAddProfile: (FirmwareProfile) -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var name by remember { mutableStateOf("") }
-    var selectedSkin by remember { mutableStateOf("TouchWiz UX 4.0 (GB 2.3.6)") }
-    val skins = listOf(
-        "TouchWiz UX 4.0 (GB 2.3.6)",
-        "TouchWiz UX 4.0 Stock",
-        "TouchWiz UX 4.0 Deodexed",
-        "AOSP 2.3.6 Gingerbread"
-    )
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Text(
-                text = "Import GT-I9100 Firmware",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
-
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Device / ROM Name") },
-                placeholder = { Text("e.g. GT-I9100 XXKI4 2.3.6") },
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Text(
-                text = "UI Preset",
-                style = MaterialTheme.typography.labelLarge
-            )
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                skins.forEach { skin ->
-                    FilterChip(
-                        selected = selectedSkin == skin,
-                        onClick = { selectedSkin = skin },
-                        label = { Text(skin) }
-                    )
-                }
-            }
-
-            FilledTonalButton(
-                onClick = {},
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Rounded.FolderZip, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Select .zip / .img / .tar")
-            }
-
-            Button(
-                onClick = {
-                    val finalName = name.ifBlank { "GT-I9100 $selectedSkin" }
-                    onAddProfile(
-                        FirmwareProfile(
-                            id = System.currentTimeMillis().toString(),
-                            name = finalName,
-                            uiSkin = selectedSkin,
-                            androidVersion = "Android 2.3.6 Gingerbread",
-                            arch = "armeabi-v7a",
-                            ramMb = 1024,
-                            storageGb = "1.97 GB"
-                        )
-                    )
-                },
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 18.dp)
-            ) {
-                Text("Create Profile")
             }
         }
     }
