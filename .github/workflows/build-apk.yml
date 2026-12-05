@@ -36,7 +36,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: app/src/main/jniLibs/arm64-v8a/libqemu-system-arm.so
-          key: qemu-android-${{ env.QEMU_VERSION }}-${{ env.NDK_VERSION }}-v2
+          key: qemu-android-${{ env.QEMU_VERSION }}-${{ env.NDK_VERSION }}-v3
 
       - name: Cross-compile official QEMU (qemu-system-arm) for Android arm64-v8a
         if: steps.cache-qemu.outputs.cache-hit != 'true'
@@ -59,6 +59,7 @@ jobs:
           mkdir -p "$PREFIX/include" "$PREFIX/lib" "$HOME/src"
           cd "$HOME/src"
 
+          # 1. zlib
           curl -L https://zlib.net/fossils/zlib-1.3.1.tar.gz -o zlib.tar.gz
           tar xf zlib.tar.gz
           cd zlib-1.3.1
@@ -66,6 +67,15 @@ jobs:
           make -j$(nproc) && make install
           cd "$HOME/src"
 
+          # 2. GNU libiconv (required on Android API < 28)
+          curl -L https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.17.tar.gz -o libiconv.tar.gz
+          tar xf libiconv.tar.gz
+          cd libiconv-1.17
+          ./configure --host=$TARGET --prefix="$PREFIX" --disable-shared --enable-static CFLAGS="-fPIC"
+          make -j$(nproc) && make install
+          cd "$HOME/src"
+
+          # 3. libffi
           curl -L https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz -o libffi.tar.gz
           tar xf libffi.tar.gz
           cd libffi-3.4.6
@@ -73,6 +83,7 @@ jobs:
           make -j$(nproc) && make install
           cd "$HOME/src"
 
+          # 4. PCRE2
           curl -L https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.gz -o pcre2.tar.gz
           tar xf pcre2.tar.gz
           cd pcre2-10.44
@@ -80,6 +91,7 @@ jobs:
           make -j$(nproc) && make install
           cd "$HOME/src"
 
+          # 5. GLib
           curl -L https://download.gnome.org/sources/glib/2.80/glib-2.80.5.tar.xz -o glib.tar.xz
           tar xf glib.tar.xz
           cat > "$HOME/src/android-cross.txt" <<EOF
@@ -112,13 +124,16 @@ jobs:
             --cross-file "$HOME/src/android-cross.txt" \
             --prefix="$PREFIX" \
             --default-library=static \
+            -Diconv=external \
             -Dselinux=disabled \
             -Dxattr=false \
             -Dlibmount=disabled \
+            -Dintrospection=disabled \
             -Dtests=false \
             -Dnls=disabled
           ninja -C "$HOME/src/glib-build" install
 
+          # 6. Official QEMU (arm-softmmu)
           git clone --depth 1 --branch "${{ env.QEMU_VERSION }}" https://gitlab.com/qemu-project/qemu.git "$HOME/src/qemu"
           mkdir -p "$HOME/src/qemu-build"
           cd "$HOME/src/qemu-build"
@@ -138,7 +153,7 @@ jobs:
             --enable-vnc \
             --enable-tcg \
             --extra-cflags="-I$PREFIX/include -fPIE" \
-            --extra-ldflags="-L$PREFIX/lib -pie -llog"
+            --extra-ldflags="-L$PREFIX/lib -liconv -pie -llog"
 
           ninja -C "$HOME/src/qemu-build" qemu-system-arm
           "$STRIP" "$HOME/src/qemu-build/qemu-system-arm"
@@ -165,3 +180,4 @@ jobs:
         with:
           name: TouchEmu-RealVM-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          
