@@ -25,6 +25,8 @@ jobs:
 
       - name: Setup Android SDK & NDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Install NDK and CMake
         run: sdkmanager "ndk;${{ env.NDK_VERSION }}" "cmake;3.22.1"
