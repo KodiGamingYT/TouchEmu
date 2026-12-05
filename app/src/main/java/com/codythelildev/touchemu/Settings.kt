@@ -56,6 +56,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import kotlin.math.roundToInt
 
 val Context.touchEmuDataStore: DataStore<Preferences> by preferencesDataStore(name = "touchemu_prefs")
@@ -185,6 +186,11 @@ class TouchEmuPreferencesRepository(private val dataStore: DataStore<Preferences
         currentRoms: List<InstalledRom>,
         currentMap: Map<String, RomSettings>
     ) {
+        val target = currentRoms.find { it.id == romId }
+        if (target != null && target.romDirPath.isNotBlank()) {
+            runCatching { File(target.romDirPath).deleteRecursively() }
+        }
+
         val updatedRoms = currentRoms.filterNot { it.id == romId }
         val updatedMap = currentMap - romId
 
@@ -204,7 +210,12 @@ class TouchEmuPreferencesRepository(private val dataStore: DataStore<Preferences
         }
     }
 
-    suspend fun clearAllRoms() {
+    suspend fun clearAllRoms(currentRoms: List<InstalledRom>) {
+        currentRoms.forEach { rom ->
+            if (rom.romDirPath.isNotBlank()) {
+                runCatching { File(rom.romDirPath).deleteRecursively() }
+            }
+        }
         dataStore.edit { prefs ->
             prefs[Keys.INSTALLED_ROMS_JSON] = JSONArray().toString()
             prefs[Keys.ROM_SETTINGS_MAP_JSON] = JSONObject().toString()
@@ -242,7 +253,7 @@ class TouchEmuPreferencesRepository(private val dataStore: DataStore<Preferences
                 list.add(
                     InstalledRom(
                         id = id,
-                        name = item.optString("name", "Samsung GT-I9000"),
+                        name = item.optString("name", "Samsung GT-I9000 • TouchWiz"),
                         uiSkin = item.optString("uiSkin", "TouchWiz"),
                         androidVersion = item.optString(
                             "androidVersion",
@@ -250,6 +261,10 @@ class TouchEmuPreferencesRepository(private val dataStore: DataStore<Preferences
                         ),
                         arch = item.optString("arch", "armeabi-v7a"),
                         storageGb = item.optString("storageGb", "340 MB"),
+                        romDirPath = item.optString("romDirPath", ""),
+                        kernelPath = item.optString("kernelPath", ""),
+                        systemImgPath = item.optString("systemImgPath", ""),
+                        cacheImgPath = item.optString("cacheImgPath", ""),
                         romSettings = resolvedSettings
                     )
                 )
@@ -281,7 +296,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "TouchEmu • DataStore Persistence Active",
+                            text = "TouchEmu • Official QEMU ARM Real VM",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -422,7 +437,7 @@ fun SettingsScreen(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "ROM Library Behavior",
+                                text = "VM & Download Behavior",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -435,12 +450,12 @@ fun SettingsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Auto-Boot After Download",
+                                    text = "Auto-Boot QEMU After Download",
                                     style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = FontWeight.Medium
                                 )
                                 Text(
-                                    text = "Launch ROM immediately when download finishes",
+                                    text = "Launch VM immediately after unpacking Odin firmware",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -483,7 +498,7 @@ fun SettingsScreen(
                         }
 
                         Text(
-                            text = "Remove all downloaded ROMs and saved per-ROM settings from DataStore.",
+                            text = "Delete all extracted zImage/factoryfs.rfs partitions and saved settings.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -578,7 +593,7 @@ fun RomSettingsBottomSheet(
                     modifier = Modifier.padding(end = 2.dp)
                 )
                 Text(
-                    text = "RAM Allocation: ${ramSlider.roundToInt()} MB",
+                    text = "QEMU RAM Allocation: ${ramSlider.roundToInt()} MB",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -636,7 +651,7 @@ fun RomSettingsBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Legacy Audio Bridge",
+                    text = "QEMU Audio Output Bridge",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Switch(
