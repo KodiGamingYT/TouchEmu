@@ -1,19 +1,17 @@
 # TouchEmu
 
-[![Build TouchEmu APK](https://github.com/KodiGamingYT/TouchEmu/actions/workflows/build-apk.yml/badge.svg)](https://github.com/KodiGamingYT/TouchEmu/actions/workflows/build-apk.yml)
-
 Run Android 2.x to Android 6 on your Phone!
 
-TouchEmu is a lightweight legacy Android virtualization and runtime environment built with **Kotlin** and **Jetpack Compose (Material 3)**, designed to run classic OEM skins (such as TouchWiz UX on Android 2.3.6 Gingerbread) and legacy ARMv7 environments directly on modern Android devices.
+TouchEmu is a lightweight legacy Android virtualization and runtime environment built with **Kotlin**, **Jetpack Compose (Material 3)**, and **QEMU ARM**, designed to boot classic OEM firmware (such as Samsung GT-I9000 TouchWiz on Android 2.3.6 Gingerbread) directly on modern Android devices.
 
 ---
 
 ## Features
 
-- **Built-in ROM Library (Android 2.x – 6.x):** Curated, ready-to-boot profiles for classic devices—starting with the Samsung Galaxy S II (`GT-I9100`, Android 2.3.6 TouchWiz UX 4.0) up to Android 6.0 Marshmallow—without manual image patching.
-- **Material You (Material 3) UI:** Dynamic color theming, spring-physics card animations, and a clean viewport layout with toggleable hardware key controls.
+- **Built-in ROM Library & Automatic Odin Unpacker:** Downloads official firmware archives, unpacks `zImage` and `factoryfs.rfs` partitions, and stores per-ROM configurations persistently in Jetpack DataStore.
+- **Real QEMU ARM Engine:** Cross-compiles official `qemu-system-arm` via Android NDK in GitHub Actions and renders the live framebuffer onto a native Android `SurfaceView`.
+- **Material You (Material 3) UI:** Dynamic color theming, spring-physics card animations, and per-ROM RAM/DPI/resolution settings.
 - **Multi-Language Ready:** Community-driven localization workflow documented in `/docs`.
-- **Automated CI Builds:** Ready-to-use GitHub Actions workflow that compiles debug APKs directly in the cloud.
 
 ---
 
@@ -27,20 +25,27 @@ TouchEmu/
 ├── app/
 │   ├── src/
 │   │   └── main/
+│   │       ├── cpp/
+│   │       │   ├── CMakeLists.txt
+│   │       │   └── qemu_bridge.cpp
 │   │       ├── java/com/codythelildev/touchemu/
 │   │       │   ├── ui/theme/
 │   │       │   │   └── Theme.kt
-│   │       │   └── MainActivity.kt
+│   │       │   ├── MainActivity.kt
+│   │       │   ├── QemuNativeBridge.kt
+│   │       │   └── Settings.kt
 │   │       ├── res/values/
 │   │       │   └── strings.xml
 │   │       └── AndroidManifest.xml
 │   ├── build.gradle.kts
 │   └── proguard-rules.pro
 ├── docs/
-│   ├── CONTRIBUTING.md
 │   ├── ROM_LIBRARY.md
 │   └── TRANSLATIONS.md
 ├── build.gradle.kts
 ├── gradle.properties
 ├── settings.gradle.kts
 └── README.md
+
+## Author
+Developed by codythelildev
