@@ -46,6 +46,6 @@ TouchEmu/
 ├── gradle.properties
 ├── settings.gradle.kts
 └── README.md
-
+```text
 ## Author
 Developed by codythelildev
