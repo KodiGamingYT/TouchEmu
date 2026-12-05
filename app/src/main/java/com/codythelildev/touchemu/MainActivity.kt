@@ -1,6 +1,8 @@
 package com.codythelildev.touchemu
 
 import android.os.Bundle
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -25,6 +27,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +36,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,8 +46,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -65,7 +72,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,6 +85,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -91,16 +98,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.codythelildev.touchemu.ui.theme.TouchEmuTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
+import java.util.Locale
+
+const val GT_I9000_ROM_URL =
+    "https://archive.org/download/ohnowhatshouldicallthis/SAMFW.COM_GT-I9000_NEE_I9000XWJWB.zip"
 
 data class RomCatalogItem(
     val id: String,
@@ -109,6 +126,7 @@ data class RomCatalogItem(
     val androidVersion: String,
     val arch: String,
     val packageSize: String,
+    val downloadUrl: String,
     val defaultSettings: RomSettings
 )
 
@@ -119,6 +137,10 @@ data class InstalledRom(
     val androidVersion: String,
     val arch: String,
     val storageGb: String,
+    val romDirPath: String = "",
+    val kernelPath: String = "",
+    val systemImgPath: String = "",
+    val cacheImgPath: String = "",
     val romSettings: RomSettings
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
@@ -128,6 +150,10 @@ data class InstalledRom(
         put("androidVersion", androidVersion)
         put("arch", arch)
         put("storageGb", storageGb)
+        put("romDirPath", romDirPath)
+        put("kernelPath", kernelPath)
+        put("systemImgPath", systemImgPath)
+        put("cacheImgPath", cacheImgPath)
         put("romSettings", romSettings.toJson())
     }
 }
@@ -178,7 +204,8 @@ fun TouchEmuRoot() {
                 uiSkin = "TouchWiz",
                 androidVersion = "Android 2.3.6 (API 10) (Build GINGERBREAD)",
                 arch = "armeabi-v7a",
-                packageSize = "340 MB",
+                packageSize = "I9000XWJWB NEE",
+                downloadUrl = GT_I9000_ROM_URL,
                 defaultSettings = RomSettings(
                     ramMb = 286,
                     dpi = 240,
@@ -233,7 +260,7 @@ fun TouchEmuRoot() {
                         },
                         onClearAllRoms = {
                             scope.launch {
-                                repository.clearAllRoms()
+                                repository.clearAllRoms(hydratedRoms)
                                 expandedRomId = null
                             }
                         },
@@ -244,9 +271,10 @@ fun TouchEmuRoot() {
                 AppRoute.VIEWPORT -> {
                     val running = activeBootRom
                     if (running != null) {
-                        RomBootViewportScreen(
+                        RealQemuViewportScreen(
                             rom = running,
                             onShutdown = {
+                                QemuNativeBridge.nativeStopVm()
                                 activeBootRom = null
                                 route = AppRoute.LIBRARY
                             }
@@ -314,17 +342,28 @@ fun TouchEmuRoot() {
         if (showDownloadSheet) {
             DownloadRomBottomSheet(
                 catalog = catalogRoms,
-                installedIds = hydratedRoms.map { it.id }.toSet(),
+                installedRoms = hydratedRoms,
                 onDismiss = { showDownloadSheet = false },
-                onRomDownloaded = { item ->
+                onRomDownloaded = { item, extracted ->
                     val effectiveSettings = romSettingsById[item.id] ?: item.defaultSettings
+                    val totalBytes = (extracted.romDir.listFiles()?.sumOf { it.length() } ?: 0L)
+                    val realSizeLabel = if (totalBytes > 0L) {
+                        String.format(Locale.US, "%.1f MB", totalBytes / (1024f * 1024f))
+                    } else {
+                        item.packageSize
+                    }
+
                     val newInstalled = InstalledRom(
                         id = item.id,
                         name = item.name,
                         uiSkin = item.uiSkin,
                         androidVersion = item.androidVersion,
                         arch = item.arch,
-                        storageGb = item.packageSize,
+                        storageGb = realSizeLabel,
+                        romDirPath = extracted.romDir.absolutePath,
+                        kernelPath = extracted.kernelFile.absolutePath,
+                        systemImgPath = extracted.systemImageFile.absolutePath,
+                        cacheImgPath = extracted.cacheImageFile?.absolutePath ?: "",
                         romSettings = effectiveSettings
                     )
                     val updatedList = buildList {
@@ -377,7 +416,7 @@ fun RomLibraryScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "ROM Library • Android 2.x to 6",
+                            text = "ROM Library • Real QEMU ARM VM",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -481,7 +520,7 @@ fun EmptyRomLibraryState(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "Click + to download Samsung GT-I9000 TouchWiz (Android 2.3.6) and boot it.",
+            text = "Click + to download Samsung GT-I9000 TouchWiz (I9000XWJWB) from Archive.org and boot it in QEMU.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -526,13 +565,13 @@ fun LibraryHeaderBanner(count: Int) {
             Spacer(modifier = Modifier.width(14.dp))
             Column {
                 Text(
-                    text = "TouchEmu ROM Library",
+                    text = "TouchEmu QEMU VM Engine",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
                 Text(
-                    text = "$count ROM saved in DataStore • Per-ROM settings active",
+                    text = "$count unpacked Odin firmware • zImage + factoryfs.rfs",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                 )
@@ -622,7 +661,7 @@ fun InstalledRomCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = rom.androidVersion,
+                        text = "${rom.androidVersion} • ${rom.storageGb}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -722,17 +761,23 @@ fun InstalledRomCard(
 @Composable
 fun DownloadRomBottomSheet(
     catalog: List<RomCatalogItem>,
-    installedIds: Set<String>,
+    installedRoms: List<InstalledRom>,
     onDismiss: () -> Unit,
-    onRomDownloaded: (RomCatalogItem) -> Unit
+    onRomDownloaded: (RomCatalogItem, ExtractedOdinFirmware) -> Unit
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val coroutineScope = rememberCoroutineScope()
+
     var downloadingId by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableFloatStateOf(0f) }
+    var progressText by remember { mutableStateOf("") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (downloadingId == null) onDismiss()
+        },
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
@@ -748,13 +793,33 @@ fun DownloadRomBottomSheet(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Download Samsung GT-I9000 TouchWiz into your library.",
+                text = "Downloads & extracts Samsung Odin partitions (zImage + factoryfs.rfs) from Archive.org.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            if (errorMessage != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = errorMessage ?: "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
             catalog.forEach { item ->
-                val isInstalled = item.id in installedIds
+                val existingRom = installedRoms.find { it.id == item.id }
+                val isFilesReady = existingRom != null &&
+                    existingRom.kernelPath.isNotBlank() &&
+                    File(existingRom.kernelPath).exists() &&
+                    existingRom.systemImgPath.isNotBlank() &&
+                    File(existingRom.systemImgPath).exists()
                 val isDownloading = downloadingId == item.id
 
                 Surface(
@@ -775,7 +840,7 @@ fun DownloadRomBottomSheet(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "${item.androidVersion} • ${item.defaultSettings.resolution.substringBefore(" ")} • ${item.defaultSettings.ramMb} MB (${item.packageSize})",
+                                    text = "${item.androidVersion} • ${item.defaultSettings.resolution.substringBefore(" ")} • ${item.defaultSettings.ramMb} MB",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -783,10 +848,23 @@ fun DownloadRomBottomSheet(
 
                             Spacer(modifier = Modifier.width(10.dp))
 
-                            if (isInstalled) {
+                            if (isFilesReady && existingRom != null) {
                                 AssistChip(
-                                    onClick = { onRomDownloaded(item) },
-                                    label = { Text("Saved") },
+                                    onClick = {
+                                        onRomDownloaded(
+                                            item,
+                                            ExtractedOdinFirmware(
+                                                romDir = File(existingRom.romDirPath),
+                                                kernelFile = File(existingRom.kernelPath),
+                                                systemImageFile = File(existingRom.systemImgPath),
+                                                cacheImageFile = existingRom.cacheImgPath
+                                                    .takeIf { it.isNotBlank() }
+                                                    ?.let { File(it) },
+                                                extractedFiles = emptyList()
+                                            )
+                                        )
+                                    },
+                                    label = { Text("Unpacked") },
                                     leadingIcon = {
                                         Icon(
                                             Icons.Rounded.CheckCircle,
@@ -799,15 +877,26 @@ fun DownloadRomBottomSheet(
                                 Button(
                                     enabled = downloadingId == null,
                                     onClick = {
+                                        errorMessage = null
                                         downloadingId = item.id
                                         progress = 0f
+                                        progressText = "Connecting to archive.org..."
                                         coroutineScope.launch {
-                                            for (step in 1..10) {
-                                                delay(140)
-                                                progress = step / 10f
-                                            }
+                                            val result = QemuNativeBridge.downloadAndUnpackSamsungOdinZip(
+                                                context = context,
+                                                romId = item.id,
+                                                urlString = item.downloadUrl,
+                                                onProgress = { p, label ->
+                                                    progress = p
+                                                    progressText = label
+                                                }
+                                            )
                                             downloadingId = null
-                                            onRomDownloaded(item)
+                                            result.onSuccess { extracted ->
+                                                onRomDownloaded(item, extracted)
+                                            }.onFailure { err ->
+                                                errorMessage = err.message ?: "Download/unpack failed"
+                                            }
                                         }
                                     },
                                     shape = RoundedCornerShape(14.dp)
@@ -818,19 +907,34 @@ fun DownloadRomBottomSheet(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (isDownloading) "Downloading..." else "Download")
+                                    Text(if (isDownloading) "Working..." else "Download")
                                 }
                             }
                         }
 
                         if (isDownloading) {
                             Spacer(modifier = Modifier.height(10.dp))
-                            LinearProgressIndicator(
-                                progress = { progress },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                            if (progress >= 0f) {
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = progressText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -843,11 +947,12 @@ fun DownloadRomBottomSheet(
 }
 
 @Composable
-fun RomBootViewportScreen(
+fun RealQemuViewportScreen(
     rom: InstalledRom,
     onShutdown: () -> Unit
 ) {
-    val pulseTransition = rememberInfiniteTransition(label = "boot_pulse")
+    val context = LocalContext.current
+    val pulseTransition = rememberInfiniteTransition(label = "vm_pulse")
     val pulseAlpha by pulseTransition.animateFloat(
         initialValue = 0.35f,
         targetValue = 1f,
@@ -858,20 +963,80 @@ fun RomBootViewportScreen(
         label = "pulse_alpha"
     )
 
-    var bootStage by remember(rom.id) { mutableStateOf("Initializing virtual machine...") }
-    var isBooted by remember(rom.id) { mutableStateOf(false) }
+    var qemuPid by remember(rom.id) { mutableStateOf(-1) }
+    var vmStatus by remember(rom.id) { mutableStateOf("Starting QEMU ARM...") }
+    var serialConsoleText by remember(rom.id) { mutableStateOf("") }
+    var showConsoleLogs by remember(rom.id) { mutableStateOf(true) }
     var showOverlayControls by remember { mutableStateOf(true) }
 
+    val serialLogFile = remember(rom.id) {
+        File(context.cacheDir, "qemu_serial_${rom.id}.log")
+    }
+
+    val parsedDims = remember(rom.romSettings.resolution) {
+        val parts = rom.romSettings.resolution.substringBefore(" ").split("x")
+        val w = parts.getOrNull(0)?.toIntOrNull() ?: 480
+        val h = parts.getOrNull(1)?.toIntOrNull() ?: 800
+        w to h
+    }
+
     LaunchedEffect(rom.id) {
-        isBooted = false
-        bootStage = "Allocating ${rom.romSettings.ramMb} MB RAM for ${rom.name}..."
-        delay(550)
-        bootStage = "Configuring framebuffer (${rom.romSettings.resolution}, ${rom.romSettings.dpi} DPI)..."
-        delay(650)
-        bootStage = "Mounting ${rom.uiSkin} (${rom.androidVersion})..."
-        delay(650)
-        isBooted = true
-        bootStage = "${rom.name} booted successfully"
+        val qemuBin = QemuNativeBridge.findQemuBinary(context)
+        val kernel = File(rom.kernelPath)
+        val systemImg = File(rom.systemImgPath)
+
+        if (qemuBin == null) {
+            vmStatus = "Missing libqemu-system-arm.so in jniLibs"
+            serialConsoleText = "ERROR: qemu-system-arm binary not bundled in nativeLibraryDir (${context.applicationInfo.nativeLibraryDir}).\nBuild via GitHub Actions workflow to compile official QEMU ARM."
+            return@LaunchedEffect
+        }
+
+        if (!kernel.exists() || !systemImg.exists()) {
+            vmStatus = "Missing extracted kernel/system images"
+            serialConsoleText = "ERROR: Kernel (${rom.kernelPath}) or system image (${rom.systemImgPath}) missing. Re-download ROM."
+            return@LaunchedEffect
+        }
+
+        val pid = withContext(Dispatchers.IO) {
+            QemuNativeBridge.nativeStartVm(
+                qemuBinaryPath = qemuBin.absolutePath,
+                nativeLibDir = context.applicationInfo.nativeLibraryDir,
+                kernelPath = kernel.absolutePath,
+                systemImgPath = systemImg.absolutePath,
+                cacheImgPath = rom.cacheImgPath,
+                ramMb = rom.romSettings.ramMb,
+                width = parsedDims.first,
+                height = parsedDims.second,
+                serialLogPath = serialLogFile.absolutePath
+            )
+        }
+
+        qemuPid = pid
+        if (pid > 0) {
+            vmStatus = "QEMU PID $pid • ${parsedDims.first}x${parsedDims.second} • ${rom.romSettings.ramMb} MB"
+        } else {
+            vmStatus = "Failed to fork QEMU process"
+        }
+
+        while (isActive && pid > 0) {
+            if (serialLogFile.exists()) {
+                val content = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val text = serialLogFile.readText()
+                        if (text.length > 6000) text.takeLast(6000) else text
+                    }.getOrDefault("")
+                }
+                serialConsoleText = content
+            }
+            delay(350)
+        }
+    }
+
+    DisposableEffect(rom.id) {
+        onDispose {
+            QemuNativeBridge.nativeSetSurface(null)
+            QemuNativeBridge.nativeStopVm()
+        }
     }
 
     Scaffold(
@@ -881,7 +1046,7 @@ fun RomBootViewportScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(14.dp),
+                .padding(12.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Surface(
@@ -899,7 +1064,10 @@ fun RomBootViewportScreen(
                             modifier = Modifier
                                 .size(10.dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = pulseAlpha))
+                                .background(
+                                    if (qemuPid > 0) Color(0xFF4CAF50).copy(alpha = pulseAlpha)
+                                    else MaterialTheme.colorScheme.error
+                                )
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
@@ -909,11 +1077,7 @@ fun RomBootViewportScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = if (isBooted) {
-                                    "Booted • ${rom.romSettings.ramMb} MB • ${rom.romSettings.resolution.substringBefore(" ")}"
-                                } else {
-                                    "Booting ROM..."
-                                },
+                                text = vmStatus,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -921,13 +1085,16 @@ fun RomBootViewportScreen(
                     }
 
                     Row {
-                        IconButton(onClick = { showOverlayControls = !showOverlayControls }) {
-                            Icon(Icons.Rounded.Terminal, contentDescription = "Toggle Controls")
+                        IconButton(onClick = { showConsoleLogs = !showConsoleLogs }) {
+                            Icon(Icons.Rounded.Terminal, contentDescription = "Toggle Serial Console")
                         }
-                        IconButton(onClick = onShutdown) {
+                        IconButton(onClick = {
+                            QemuNativeBridge.nativeStopVm()
+                            onShutdown()
+                        }) {
                             Icon(
                                 Icons.Rounded.Close,
-                                contentDescription = "Stop ROM",
+                                contentDescription = "Stop QEMU",
                                 tint = MaterialTheme.colorScheme.error
                             )
                         }
@@ -935,43 +1102,79 @@ fun RomBootViewportScreen(
                 }
             }
 
-            Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(vertical = 12.dp)
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color.Black,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                                    MaterialTheme.colorScheme.surfaceContainerLowest
-                                )
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
+                        .fillMaxHeight()
+                        .aspectRatio(parsedDims.first.toFloat() / parsedDims.second.toFloat())
+                        .border(
+                            width = 2.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            shape = RoundedCornerShape(24.dp)
+                        )
+                ) {
+                    AndroidView(
+                        factory = { ctx ->
+                            SurfaceView(ctx).apply {
+                                holder.addCallback(object : SurfaceHolder.Callback {
+                                    override fun surfaceCreated(holder: SurfaceHolder) {
+                                        QemuNativeBridge.nativeSetSurface(holder.surface)
+                                    }
+
+                                    override fun surfaceChanged(
+                                        holder: SurfaceHolder,
+                                        format: Int,
+                                        width: Int,
+                                        height: Int
+                                    ) {
+                                        QemuNativeBridge.nativeSetSurface(holder.surface)
+                                    }
+
+                                    override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                        QemuNativeBridge.nativeSetSurface(null)
+                                    }
+                                })
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showConsoleLogs,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(130.dp)
+                        .padding(bottom = 8.dp)
                 ) {
                     Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(20.dp)
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(10.dp)
                     ) {
                         Text(
-                            text = if (isBooted) "[ ${rom.uiSkin} Active ]" else "[ Booting ROM ]",
+                            text = serialConsoleText.ifBlank {
+                                "Waiting for ttyAMA0 serial output from ${File(rom.kernelPath).name}..."
+                            },
                             fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.titleMedium,
+                            fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = bootStage,
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -990,18 +1193,21 @@ fun RomBootViewportScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        FilledTonalIconButton(onClick = {}) {
+                        FilledTonalIconButton(onClick = { showOverlayControls = !showOverlayControls }) {
                             Icon(Icons.Rounded.VolumeUp, contentDescription = "Volume")
                         }
                         FilledTonalIconButton(onClick = {}) {
                             Icon(Icons.Rounded.PowerSettingsNew, contentDescription = "Power")
                         }
                         Button(
-                            onClick = onShutdown,
+                            onClick = {
+                                QemuNativeBridge.nativeStopVm()
+                                onShutdown()
+                            },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.errorContainer,
                                 contentColor = MaterialTheme.colorScheme.onErrorContainer
