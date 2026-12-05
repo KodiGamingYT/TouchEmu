@@ -36,7 +36,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: app/src/main/jniLibs/arm64-v8a/libqemu-system-arm.so
-          key: qemu-android-${{ env.QEMU_VERSION }}-${{ env.NDK_VERSION }}-v1
+          key: qemu-android-${{ env.QEMU_VERSION }}-${{ env.NDK_VERSION }}-v2
 
       - name: Cross-compile official QEMU (qemu-system-arm) for Android arm64-v8a
         if: steps.cache-qemu.outputs.cache-hit != 'true'
@@ -90,9 +90,12 @@ jobs:
           strip = '$STRIP'
           pkg-config = 'pkg-config'
 
+          [properties]
+          needs_exe_wrapper = true
+
           [built-in options]
-          c_args = ['-I$PREFIX/include', '-fPIC', '-D__ANDROID_API__=$API']
-          cpp_args = ['-I$PREFIX/include', '-fPIC', '-D__ANDROID_API__=$API']
+          c_args = ['-I$PREFIX/include', '-fPIC']
+          cpp_args = ['-I$PREFIX/include', '-fPIC']
           c_link_args = ['-L$PREFIX/lib', '-static-libstdc++']
           cpp_link_args = ['-L$PREFIX/lib', '-static-libstdc++']
 
@@ -134,7 +137,7 @@ jobs:
             --disable-slirp \
             --enable-vnc \
             --enable-tcg \
-            --extra-cflags="-I$PREFIX/include -D__ANDROID_API__=$API -fPIE" \
+            --extra-cflags="-I$PREFIX/include -fPIE" \
             --extra-ldflags="-L$PREFIX/lib -pie -llog"
 
           ninja -C "$HOME/src/qemu-build" qemu-system-arm
