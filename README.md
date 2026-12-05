@@ -17,6 +17,7 @@ TouchEmu is a lightweight legacy Android virtualization and runtime environment 
 
 ## Project Structure
 
+```text
 TouchEmu/
 ├── .github/
 │   └── workflows/
@@ -45,6 +46,7 @@ TouchEmu/
 ├── gradle.properties
 ├── settings.gradle.kts
 └── README.md
+```
 
 ## Author
 Developed by codythelildev
