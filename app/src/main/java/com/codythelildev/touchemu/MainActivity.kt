@@ -47,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -172,77 +173,17 @@ fun TouchEmuRoot() {
     val catalogRoms = remember {
         listOf(
             RomCatalogItem(
-                id = "i9100_gb_236",
-                name = "Galaxy S2 GT-I9100",
-                uiSkin = "TouchWiz UX 4.0",
-                androidVersion = "Android 2.3.6 Gingerbread",
+                id = "samsung_gt_i9000_touchwiz_236",
+                name = "Samsung GT-I9000 • TouchWiz",
+                uiSkin = "TouchWiz",
+                androidVersion = "Android 2.3.6 (API 10) (Build GINGERBREAD)",
                 arch = "armeabi-v7a",
-                packageSize = "420 MB",
+                packageSize = "340 MB",
                 defaultSettings = RomSettings(
-                    ramMb = 1024,
+                    ramMb = 286,
                     dpi = 240,
                     resolution = "480x800 (WVGA)",
                     touchWizGlow = true,
-                    enableAudioBridge = true
-                )
-            ),
-            RomCatalogItem(
-                id = "i9100_xwki8_236",
-                name = "GT-I9100 Stock XWKI8",
-                uiSkin = "TouchWiz UX 4.0",
-                androidVersion = "Android 2.3.6 Gingerbread",
-                arch = "armeabi-v7a",
-                packageSize = "395 MB",
-                defaultSettings = RomSettings(
-                    ramMb = 768,
-                    dpi = 240,
-                    resolution = "480x800 (WVGA)",
-                    touchWizGlow = true,
-                    enableAudioBridge = true
-                )
-            ),
-            RomCatalogItem(
-                id = "nexus_s_236",
-                name = "Nexus S Crespo",
-                uiSkin = "AOSP Gingerbread",
-                androidVersion = "Android 2.3.6 Gingerbread",
-                arch = "armeabi-v7a",
-                packageSize = "310 MB",
-                defaultSettings = RomSettings(
-                    ramMb = 512,
-                    dpi = 240,
-                    resolution = "480x800 (WVGA)",
-                    touchWizGlow = false,
-                    enableAudioBridge = true
-                )
-            ),
-            RomCatalogItem(
-                id = "i9300_jb_43",
-                name = "Galaxy S3 GT-I9300",
-                uiSkin = "TouchWiz Nature UX",
-                androidVersion = "Android 4.3 Jelly Bean",
-                arch = "armeabi-v7a",
-                packageSize = "780 MB",
-                defaultSettings = RomSettings(
-                    ramMb = 1536,
-                    dpi = 320,
-                    resolution = "720x1280 (HD)",
-                    touchWizGlow = true,
-                    enableAudioBridge = true
-                )
-            ),
-            RomCatalogItem(
-                id = "mako_mm_601",
-                name = "Nexus 4 Mako",
-                uiSkin = "AOSP Marshmallow",
-                androidVersion = "Android 6.0.1 Marshmallow",
-                arch = "armeabi-v7a",
-                packageSize = "940 MB",
-                defaultSettings = RomSettings(
-                    ramMb = 2048,
-                    dpi = 320,
-                    resolution = "720x1280 (HD)",
-                    touchWizGlow = false,
                     enableAudioBridge = true
                 )
             )
@@ -324,6 +265,17 @@ fun TouchEmuRoot() {
                             expandedRomId = if (expandedRomId == id) null else id
                         },
                         onOpenRomSettings = { id -> editingRomId = id },
+                        onDeleteRom = { id ->
+                            scope.launch {
+                                repository.removeRom(
+                                    romId = id,
+                                    currentRoms = hydratedRoms,
+                                    currentMap = romSettingsById
+                                )
+                                if (expandedRomId == id) expandedRomId = null
+                                if (editingRomId == id) editingRomId = null
+                            }
+                        },
                         onBootRom = { rom ->
                             activeBootRom = rom
                             route = AppRoute.VIEWPORT
@@ -407,6 +359,7 @@ fun RomLibraryScreen(
     springEnabled: Boolean,
     onToggleExpand: (String) -> Unit,
     onOpenRomSettings: (String) -> Unit,
+    onDeleteRom: (String) -> Unit,
     onBootRom: (InstalledRom) -> Unit,
     onOpenDownloadSheet: () -> Unit,
     onOpenSettings: () -> Unit
@@ -476,6 +429,7 @@ fun RomLibraryScreen(
                         springEnabled = springEnabled,
                         onClick = { onToggleExpand(rom.id) },
                         onOpenRomSettings = { onOpenRomSettings(rom.id) },
+                        onDeleteRom = { onDeleteRom(rom.id) },
                         onBoot = { onBootRom(rom) }
                     )
                 }
@@ -527,7 +481,7 @@ fun EmptyRomLibraryState(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "Click + to download a new ROM (such as GT-I9100 TouchWiz Android 2.3.6) and boot it.",
+            text = "Click + to download Samsung GT-I9000 TouchWiz (Android 2.3.6) and boot it.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -594,6 +548,7 @@ fun InstalledRomCard(
     springEnabled: Boolean,
     onClick: () -> Unit,
     onOpenRomSettings: () -> Unit,
+    onDeleteRom: () -> Unit,
     onBoot: () -> Unit
 ) {
     val containerColor by animateColorAsState(
@@ -667,9 +622,17 @@ fun InstalledRomCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${rom.uiSkin} • ${rom.androidVersion}",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = rom.androidVersion,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                IconButton(onClick = onDeleteRom) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Delete ROM",
+                        tint = MaterialTheme.colorScheme.error
                     )
                 }
 
@@ -693,6 +656,14 @@ fun InstalledRomCard(
                     ) {
                         AssistChip(
                             onClick = {},
+                            label = { Text(rom.uiSkin) }
+                        )
+                        AssistChip(
+                            onClick = {},
+                            label = { Text(rom.romSettings.resolution.substringBefore(" ")) }
+                        )
+                        AssistChip(
+                            onClick = {},
                             label = { Text("${rom.romSettings.ramMb} MB") },
                             leadingIcon = {
                                 Icon(
@@ -701,14 +672,6 @@ fun InstalledRomCard(
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
-                        )
-                        AssistChip(
-                            onClick = {},
-                            label = { Text("${rom.romSettings.dpi} DPI") }
-                        )
-                        AssistChip(
-                            onClick = {},
-                            label = { Text(rom.arch) }
                         )
                     }
 
@@ -726,17 +689,27 @@ fun InstalledRomCard(
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Boot ROM", fontWeight = FontWeight.SemiBold)
+                            Text("Start", fontWeight = FontWeight.SemiBold)
                         }
 
-                        FilledTonalButton(
+                        FilledTonalIconButton(
                             onClick = onOpenRomSettings,
                             shape = RoundedCornerShape(16.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(Icons.Rounded.Settings, contentDescription = "ROM Settings")
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("ROM Settings")
+                        }
+
+                        FilledTonalIconButton(
+                            onClick = onDeleteRom,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Remove ROM",
+                                tint = MaterialTheme.colorScheme.error
+                            )
                         }
                     }
                 }
@@ -770,12 +743,12 @@ fun DownloadRomBottomSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "ROM Library (Android 2.x – 6)",
+                text = "ROM Library",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Select a ROM package to download and save to DataStore.",
+                text = "Download Samsung GT-I9000 TouchWiz into your library.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -802,7 +775,7 @@ fun DownloadRomBottomSheet(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "${item.uiSkin} • ${item.androidVersion} (${item.packageSize})",
+                                    text = "${item.androidVersion} • ${item.defaultSettings.resolution.substringBefore(" ")} • ${item.defaultSettings.ramMb} MB (${item.packageSize})",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -898,7 +871,7 @@ fun RomBootViewportScreen(
         bootStage = "Mounting ${rom.uiSkin} (${rom.androidVersion})..."
         delay(650)
         isBooted = true
-        bootStage = "${rom.name} (${rom.uiSkin}) booted successfully"
+        bootStage = "${rom.name} booted successfully"
     }
 
     Scaffold(
@@ -937,7 +910,7 @@ fun RomBootViewportScreen(
                             )
                             Text(
                                 text = if (isBooted) {
-                                    "Booted • ${rom.romSettings.ramMb} MB • ${rom.romSettings.dpi} DPI"
+                                    "Booted • ${rom.romSettings.ramMb} MB • ${rom.romSettings.resolution.substringBefore(" ")}"
                                 } else {
                                     "Booting ROM..."
                                 },
