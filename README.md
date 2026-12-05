@@ -49,4 +49,4 @@ TouchEmu/
 ```
 
 ## Author
-Developed by codythelildev
+Developed by CodyTheLilDev
