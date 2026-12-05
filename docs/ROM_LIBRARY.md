@@ -1,6 +1,6 @@
 # TouchEmu ROM Library Specification
 
-**TouchEmu** provides a built-in **ROM Library** with pre-configured system profiles ready to download and boot without manual firmware patching.
+**TouchEmu** provides a built-in **ROM Library** with pre-configured system profiles ready to download and boot in QEMU ARM without manual firmware patching.
 
 ---
 
