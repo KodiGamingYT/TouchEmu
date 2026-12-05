@@ -74,7 +74,7 @@ data class AppSettings(
 )
 
 data class RomSettings(
-    val ramMb: Int = 1024,
+    val ramMb: Int = 286,
     val dpi: Int = 240,
     val resolution: String = "480x800 (WVGA)",
     val touchWizGlow: Boolean = true,
@@ -92,7 +92,7 @@ data class RomSettings(
         fun fromJson(json: JSONObject?): RomSettings {
             if (json == null) return RomSettings()
             return RomSettings(
-                ramMb = json.optInt("ramMb", 1024),
+                ramMb = json.optInt("ramMb", 286),
                 dpi = json.optInt("dpi", 240),
                 resolution = json.optString("resolution", "480x800 (WVGA)"),
                 touchWizGlow = json.optBoolean("touchWizGlow", true),
@@ -159,7 +159,11 @@ class TouchEmuPreferencesRepository(private val dataStore: DataStore<Preferences
         }
     }
 
-    suspend fun saveRomSettings(romId: String, romSettings: RomSettings, currentMap: Map<String, RomSettings>) {
+    suspend fun saveRomSettings(
+        romId: String,
+        romSettings: RomSettings,
+        currentMap: Map<String, RomSettings>
+    ) {
         val updatedMap = currentMap.toMutableMap().apply {
             put(romId, romSettings)
         }
@@ -172,6 +176,30 @@ class TouchEmuPreferencesRepository(private val dataStore: DataStore<Preferences
             root.put(id, settings.toJson())
         }
         dataStore.edit { prefs ->
+            prefs[Keys.ROM_SETTINGS_MAP_JSON] = root.toString()
+        }
+    }
+
+    suspend fun removeRom(
+        romId: String,
+        currentRoms: List<InstalledRom>,
+        currentMap: Map<String, RomSettings>
+    ) {
+        val updatedRoms = currentRoms.filterNot { it.id == romId }
+        val updatedMap = currentMap - romId
+
+        val array = JSONArray()
+        updatedRoms.forEach { rom ->
+            array.put(rom.toJson())
+        }
+
+        val root = JSONObject()
+        updatedMap.forEach { (id, settings) ->
+            root.put(id, settings.toJson())
+        }
+
+        dataStore.edit { prefs ->
+            prefs[Keys.INSTALLED_ROMS_JSON] = array.toString()
             prefs[Keys.ROM_SETTINGS_MAP_JSON] = root.toString()
         }
     }
@@ -214,11 +242,14 @@ class TouchEmuPreferencesRepository(private val dataStore: DataStore<Preferences
                 list.add(
                     InstalledRom(
                         id = id,
-                        name = item.optString("name", "Unknown ROM"),
-                        uiSkin = item.optString("uiSkin", "TouchWiz UX 4.0"),
-                        androidVersion = item.optString("androidVersion", "Android 2.3.6 Gingerbread"),
+                        name = item.optString("name", "Samsung GT-I9000"),
+                        uiSkin = item.optString("uiSkin", "TouchWiz"),
+                        androidVersion = item.optString(
+                            "androidVersion",
+                            "Android 2.3.6 (API 10) (Build GINGERBREAD)"
+                        ),
                         arch = item.optString("arch", "armeabi-v7a"),
-                        storageGb = item.optString("storageGb", "420 MB"),
+                        storageGb = item.optString("storageGb", "340 MB"),
                         romSettings = resolvedSettings
                     )
                 )
@@ -555,8 +586,7 @@ fun RomSettingsBottomSheet(
             Slider(
                 value = ramSlider,
                 onValueChange = { ramSlider = it },
-                valueRange = 512f..3072f,
-                steps = 9
+                valueRange = 256f..2048f
             )
 
             Text(
